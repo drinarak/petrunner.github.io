@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Pet Sanctuary Runner</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #101011;
+      touch-action: none;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #game-stage {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #101011;
+      touch-action: none;
+    }
+
+    @media (min-aspect-ratio: 3/4) {
+      #game-stage.desktop-portrait {
+        height: 100dvh;
+        width: min(100vw, calc(100dvh * 9 / 16));
+        margin: 0 auto;
+        box-shadow: 0 0 48px rgba(0, 0, 0, 0.72);
+      }
+    }
+
+    #unity-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    #loading-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 25%, rgba(128, 1, 240, 0.34) 0%, rgba(16, 16, 17, 0.98) 68%);
+      z-index: 20;
+      transition: opacity 0.25s ease;
+    }
+
+    #loading-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .brand-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: #8001F0;
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.04em;
+      text-transform: lowercase;
+      margin-bottom: 14px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #FF5300;
+      border: 2px solid #FFFE03;
+    }
+
+    .game-title {
+      color: #FFFE03;
+      font-size: 24px;
+      font-weight: 900;
+      text-align: center;
+      margin: 0 0 6px 0;
+      letter-spacing: -0.01em;
+    }
+
+    .game-subtitle {
+      color: rgba(255, 255, 255, 0.78);
+      font-size: 13px;
+      font-weight: 600;
+      text-align: center;
+      margin: 0 0 24px 0;
+    }
+
+    .progress-track {
+      width: min(280px, 78%);
+      height: 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      padding: 2px;
+      overflow: hidden;
+    }
+
+    #progress-fill {
+      width: 2%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #FF5300 0%, #C3FB50 100%);
+      transition: width 0.12s linear;
+    }
+
+    #loader-percent {
+      margin-top: 10px;
+      color: #C3FB50;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    #loader-error {
+      display: none;
+      margin-top: 16px;
+      max-width: 320px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(255, 42, 0, 0.22);
+      border: 1px solid #FF2A00;
+      color: #FFFFFF;
+      font-size: 12px;
+      text-align: center;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-stage">
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="loading-overlay">
+      <div class="brand-pill"><span class="brand-dot"></span><span>hello park</span></div>
+      <h1 class="game-title">Winter Sanctuary</h1>
+      <p class="game-subtitle">Preparing your companion...</p>
+      <div class="progress-track">
+        <div id="progress-fill"></div>
+      </div>
+      <div id="loader-percent">0%</div>
+      <div id="loader-error"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var stage = document.getElementById("game-stage");
+      var canvas = document.getElementById("unity-canvas");
+      var loadingOverlay = document.getElementById("loading-overlay");
+      var progressFill = document.getElementById("progress-fill");
+      var loaderPercent = document.getElementById("loader-percent");
+      var loaderError = document.getElementById("loader-error");
+
+      var isMobileUa = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      if (!isMobileUa) {
+        stage.classList.add("desktop-portrait");
+      }
+
+      // Track WebAudio contexts so iOS WKWebView can reliably resume audio on user gestures.
+      var trackedAudioContexts = [];
+      var NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+      if (typeof NativeAudioContext === "function") {
+        var WrappedAudioContext = function () {
+          var ctx = arguments.length ? new NativeAudioContext(arguments[0]) : new NativeAudioContext();
+          trackedAudioContexts.push(ctx);
+          return ctx;
+        };
+        WrappedAudioContext.prototype = NativeAudioContext.prototype;
+        if (window.AudioContext) window.AudioContext = WrappedAudioContext;
+        if (window.webkitAudioContext) window.webkitAudioContext = WrappedAudioContext;
+      }
+
+      window.__tgResumeAudio = function () {
+        for (var i = 0; i < trackedAudioContexts.length; i++) {
+          var ctx = trackedAudioContexts[i];
+          if (ctx && ctx.state === "suspended" && typeof ctx.resume === "function") {
+            try { ctx.resume().catch(function () {}); } catch (e) {}
+          }
+        }
+      };
+
+      // Suppress native long-press menus and pinch-zoom gestures during gameplay.
+      document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+      document.addEventListener("gesturestart", function (e) { e.preventDefault(); }, { passive: false });
+      window.addEventListener("pointerdown", window.__tgResumeAudio, { passive: true });
+      window.addEventListener("touchend", window.__tgResumeAudio, { passive: true });
+
+      var tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+      window.__tg = tg;
+      window.__unityInstance = null;
+      window.__tgReceiverName = "TelegramBridge";
+      window.__tgPendingMessages = [];
+      window.__tgStorageKey = "PetSanctuaryRunner.SaveData.v1";
+      window.__tgBootCloudState = {
+        key: window.__tgStorageKey,
+        resolved: false,
+        ok: false,
+        value: "",
+        consumed: false
+      };
+
+      window.__tgSend = function (method, arg) {
+        var msg = arg == null ? "" : String(arg);
+        if (window.__unityInstance) {
+          try {
+            window.__unityInstance.SendMessage(window.__tgReceiverName, method, msg);
+          } catch (e) {}
+        } else {
+          window.__tgPendingMessages.push({ method: method, msg: msg });
+        }
+      };
+
+      window.__tgBuildSafeAreaJson = function () {
+        var safe = (tg && tg.safeAreaInset) ? tg.safeAreaInset : {};
+        var content = (tg && tg.contentSafeAreaInset) ? tg.contentSafeAreaInset : {};
+        var top = (Number(safe.top) || 0) + (Number(content.top) || 0);
+        var bottom = (Number(safe.bottom) || 0) + (Number(content.bottom) || 0);
+        var left = (Number(safe.left) || 0) + (Number(content.left) || 0);
+        var right = (Number(safe.right) || 0) + (Number(content.right) || 0);
+        var vw = stage.clientWidth || window.innerWidth || 0;
+        var vh = stage.clientHeight || window.innerHeight || 0;
+        return JSON.stringify({
+          top: top,
+          bottom: bottom,
+          left: left,
+          right: right,
+          viewportWidth: vw,
+          viewportHeight: vh
+        });
+      };
+
+      window.__tgPushSafeArea = function () {
+        window.__tgSend("OnSafeAreaUpdated", window.__tgBuildSafeAreaJson());
+      };
+
+      if (tg) {
+        try { if (typeof tg.ready === "function") tg.ready(); } catch (e) {}
+        try { if (typeof tg.expand === "function") tg.expand(); } catch (e) {}
+        try { if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes(); } catch (e) {}
+        try { if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#101011"); } catch (e) {}
+        try { if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#101011"); } catch (e) {}
+        try {
+          if (tg.onEvent) {
+            tg.onEvent("viewportChanged", window.__tgPushSafeArea);
+            tg.onEvent("safeAreaChanged", window.__tgPushSafeArea);
+            tg.onEvent("contentSafeAreaChanged", window.__tgPushSafeArea);
+            tg.onEvent("activated", function () {
+              window.__tgSend("OnAppSuspendedFromJs", "0");
+              window.__tgPushSafeArea();
+            });
+            tg.onEvent("deactivated", function () {
+              window.__tgSend("OnAppSuspendedFromJs", "1");
+            });
+            tg.onEvent("backButtonClicked", function () {
+              window.__tgSend("OnBackButtonPressed", "");
+            });
+          }
+        } catch (e) {}
+      }
+
+      document.addEventListener("visibilitychange", function () {
+        window.__tgSend("OnAppSuspendedFromJs", document.hidden ? "1" : "0");
+        if (!document.hidden) {
+          window.__tgPushSafeArea();
+        }
+      });
+      window.addEventListener("blur", function () {
+        window.__tgSend("OnAppSuspendedFromJs", "1");
+      });
+      window.addEventListener("focus", function () {
+        window.__tgSend("OnAppSuspendedFromJs", "0");
+        window.__tgPushSafeArea();
+      });
+      window.addEventListener("resize", window.__tgPushSafeArea);
+
+      // Optional QA reset parameter (?reset=1) wipes client-side saves before Unity boots.
+      var forceReset = false;
+      try {
+        forceReset = new URLSearchParams(window.location.search).get("reset") === "1";
+      } catch (e) {}
+
+      if (forceReset) {
+        try {
+          for (var k = localStorage.length - 1; k >= 0; k--) {
+            var lsKey = localStorage.key(k);
+            if (lsKey && lsKey.indexOf(window.__tgStorageKey) !== -1) {
+              localStorage.removeItem(lsKey);
+            }
+          }
+        } catch (e) {}
+
+        if (tg && tg.CloudStorage && typeof tg.CloudStorage.removeItem === "function") {
+          try { tg.CloudStorage.removeItem(window.__tgStorageKey, function () {}); } catch (e) {}
+        }
+
+        window.__tgBootCloudState.resolved = true;
+        window.__tgBootCloudState.ok = false;
+        window.__tgBootCloudState.value = "";
+      } else if (tg && tg.CloudStorage && typeof tg.CloudStorage.getItem === "function") {
+        try {
+          tg.CloudStorage.getItem(window.__tgStorageKey, function (err, value) {
+            window.__tgBootCloudState.resolved = true;
+            window.__tgBootCloudState.ok = !err;
+            window.__tgBootCloudState.value = (!err && value) ? String(value) : "";
+            if (!window.__tgBootCloudState.consumed) {
+              window.__tgSend("OnCloudStorageLoaded", JSON.stringify(window.__tgBootCloudState));
+            }
+          });
+        } catch (e) {
+          window.__tgBootCloudState.resolved = true;
+        }
+      } else {
+        window.__tgBootCloudState.resolved = true;
+      }
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/ea6318fbdf59ee8c92d1f3cf5a05fa4c.loader.js";
+      var config = {
+        arguments: [],
+        dataUrl: buildUrl + "/9abbfeb9a0b22013108aab583775d902.data.unityweb",
+        frameworkUrl: buildUrl + "/584901221b0e21a04a5e0fa7f54c3448.framework.js.unityweb",
+        codeUrl: buildUrl + "/812786576a10b9e7dd54879b66a71b34.wasm.unityweb",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "HelloPark",
+        productName: "Pet Sanctuary Runner",
+        productVersion: "0.1.0",
+        matchWebGLToCanvasSize: true,
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)
+      };
+
+      var script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (progress) {
+          var pct = Math.min(100, Math.max(2, Math.round(progress * 100)));
+          progressFill.style.width = pct + "%";
+          loaderPercent.textContent = pct + "%";
+        }).then(function (unityInstance) {
+          window.__unityInstance = unityInstance;
+          loadingOverlay.classList.add("hidden");
+          setTimeout(function () {
+            if (loadingOverlay && loadingOverlay.parentNode) {
+              loadingOverlay.style.display = "none";
+            }
+          }, 300);
+
+          window.__tgPushSafeArea();
+          var pending = window.__tgPendingMessages;
+          window.__tgPendingMessages = [];
+          for (var i = 0; i < pending.length; i++) {
+            window.__tgSend(pending[i].method, pending[i].msg);
+          }
+        }).catch(function (message) {
+          loaderError.style.display = "block";
+          loaderError.textContent = "Failed to launch game: " + message;
+        });
+      };
+      script.onerror = function () {
+        loaderError.style.display = "block";
+        loaderError.textContent = "Failed to download game loader script.";
+      };
+      document.body.appendChild(script);
+    })();
+  </script>
+</body>
+</html>
